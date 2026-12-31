@@ -1,0 +1,46 @@
+name: pg-reach
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            lane: u1
+          - runner: ubuntu-latest
+            lane: u2
+          - runner: windows-latest
+            lane: w1
+          - runner: windows-latest
+            lane: w2
+          - runner: macos-latest
+            lane: m1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe
+        shell: bash
+        env:
+          SKIP_PG: ${{ matrix.lane == 'm1' && '1' || '0' }}
+        run: |
+          set +e
+          mkdir -p out
+          PY=python3; command -v python3 >/dev/null 2>&1 || PY=python
+          echo "PY=$PY lane=${{ matrix.lane }} SKIP_PG=$SKIP_PG"
+          if [ "$SKIP_PG" != "1" ]; then
+            $PY -c "import psycopg2" 2>/dev/null || $PY -m pip install --quiet psycopg2-binary
+          fi
+          $PY pg_reach.py out "${{ matrix.lane }}"
+          echo "probe_rc=$?"
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reach-${{ matrix.lane }}
+          path: out/
+          retention-days: 7
