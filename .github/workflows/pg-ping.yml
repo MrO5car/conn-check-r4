@@ -1,0 +1,27 @@
+name: pg-ping
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: ping
+        run: |
+          set +e
+          echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+          T=apretaste-db-tmp.postgres.database.azure.com
+          for i in 1 2 3; do
+            t0=$(date +%s.%N)
+            timeout 8 bash -c "cat < /dev/null > /dev/tcp/20.62.105.107/5432"; rc=$?
+            t1=$(date +%s.%N)
+            echo "tcp 20.62.105.107:5432 rc=$rc dt=$(echo "$t1 - $t0" | bc)"
+            sleep 1
+          done
+          for h in 137.116.53.68 52.150.18.146; do
+            timeout 8 bash -c "cat < /dev/null > /dev/tcp/$h/5432"; echo "tcp $h:5432 rc=$?"
+          done
+          out=$(PGCONNECT_TIMEOUT=8 PGPASSWORD='EeY6%muz*@g5cq!X46Vy3' psql "host=$T port=5432 user=apretaste dbname=apretaste sslmode=require" -Atc "select 'OK|'||current_user" 2>&1); echo "psql rc=$? out=$(echo "$out" | tr '\n' ' ' | cut -c1-200)"
+          out=$(PGCONNECT_TIMEOUT=8 PGPASSWORD='m1sS7kQ9pL2vX8nZ' psql "host=$T port=5432 user=apretaste dbname=apretaste sslmode=require" -Atc "select 1" 2>&1); echo "psql2 rc=$? out=$(echo "$out" | tr '\n' ' ' | cut -c1-200)"
