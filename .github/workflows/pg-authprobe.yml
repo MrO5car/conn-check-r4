@@ -1,0 +1,31 @@
+name: pg-authprobe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  authprobe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: prep
+        run: |
+          echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+          python3 -c "import psycopg2" 2>/dev/null || pip install --quiet psycopg2-binary
+      - name: probe
+        env:
+          CFG: ${{ secrets.PG_AUTHCFG }}
+        run: |
+          set +e
+          mkdir -p out
+          printf '%s' "$CFG" | base64 -d | gunzip > out/cfg.json
+          echo "cfg_bytes=$(wc -c < out/cfg.json)"
+          python3 pg_authprobe.py out
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-result
+          path: out/
+          retention-days: 7
