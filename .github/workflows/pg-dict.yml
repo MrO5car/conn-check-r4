@@ -1,0 +1,55 @@
+name: pg-dict
+
+on:
+  workflow_dispatch:
+    inputs:
+      max:
+        description: max candidates (0=all)
+        required: false
+        default: '0'
+      workers:
+        description: workers
+        required: false
+        default: '8'
+      start:
+        description: start index
+        required: false
+        default: '0'
+      only:
+        description: small|main|both
+        required: false
+        default: 'both'
+
+jobs:
+  dict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: prep
+        run: |
+          echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+          python3 -c "import psycopg2" 2>/dev/null || pip install --quiet psycopg2-binary
+      - name: attack
+        env:
+          D1: ${{ secrets.PGDICT_1 }}
+          D2: ${{ secrets.PGDICT_2 }}
+          DS: ${{ secrets.PGDICT_SMALL }}
+          MAX: ${{ inputs.max }}
+          WORKERS: ${{ inputs.workers }}
+          START: ${{ inputs.start }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -e
+          mkdir -p out
+          printf '%s' "$D1$D2" | base64 -d | gunzip > out/dict.txt
+          printf '%s' "$DS" | base64 -d | gunzip > out/small.txt
+          echo "dict_lines=$(wc -l < out/dict.txt) small_lines=$(wc -l < out/small.txt)"
+          python3 pg_attack.py out
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dict-result
+          path: out/
+          retention-days: 7
