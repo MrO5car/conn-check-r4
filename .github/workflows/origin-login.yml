@@ -1,0 +1,36 @@
+name: origin-login
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: probe
+        run: |
+          set +e
+          echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+          echo "--- init"
+          curl -s -m 15 -D /tmp/ih -o /tmp/ib -X POST https://core4.azurewebsites.net/api/v1/init -H 'Content-Type: application/json' -H 'Accept: application/json' -d '{}' -w 'code=%{http_code} size=%{size_download}\n'
+          head -c 400 /tmp/ib; echo
+          grep -iE 'x-ms-forbidden|set-cookie|x-build|server|cf-ray' /tmp/ih | cut -c1-200
+          SID=$(python3 -c "import json;print(json.load(open('/tmp/ib')).get('token',''))" 2>/dev/null)
+          echo "SID=$SID"
+          if [ -n "$SID" ]; then
+            echo "--- login_code"
+            curl -s -m 15 -D /tmp/lh -o /tmp/lb -X POST https://core4.azurewebsites.net/api/v1/login_code \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -H "Cookie: sid=$SID" -H "X-App-Token: $SID" \
+              -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' \
+              -d '{"email":"ileanabecquer@gmail.com","code":"00001"}' -w 'code=%{http_code} size=%{size_download}\n'
+            head -c 400 /tmp/lb; echo
+            echo "--- login_email"
+            curl -s -m 15 -o /tmp/le -X POST https://core4.azurewebsites.net/api/v1/login_email \
+              -H 'Content-Type: application/json' -H 'Accept: application/json' \
+              -H "Cookie: sid=$SID" -H "X-App-Token: $SID" \
+              -H 'Origin: https://apretaste.com' -H 'Referer: https://apretaste.com/' \
+              -d '{"email":"silvacanizaresp@gmail.com"}' -w 'code=%{http_code} size=%{size_download}\n'
+            head -c 400 /tmp/le; echo
+          fi
