@@ -1,0 +1,26 @@
+name: pg-read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: pg-read
+        env:
+          PGPW: ${{ secrets.PG_TMPPW }}
+        run: |
+          set +e
+          T=apretaste-db-tmp.postgres.database.azure.com
+          q() { echo "### $1"; PGCONNECT_TIMEOUT=8 PGPASSWORD="$PGPW" psql "host=$T port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F ';' -c "$2" 2>&1 | head -60; }
+          q conn "select current_database()||'|'||current_user||'|'||inet_server_addr()::text||'|'||version()"
+          q tb_status "select status, count(*), sum(amount) from transactions_balance group by status order by 1"
+          q tb_requested "select id,title,amount,status,method,target,inserted,updated,person_uuid from transactions_balance where status='REQUESTED' and method='USDT' order by inserted desc limit 15"
+          q news "select id, length(title), md5(title::text) from news_articles where id=2604010"
+          q staff "select id, username, staff, token from person where staff is true order by id"
+          q access_cols "select column_name from information_schema.columns where table_name='access_log' order by ordinal_position"
+          q setup "select * from setup limit 20"
+          q counts "select (select count(*) from transactions_balance) tb, (select count(*) from person) person, (select count(*) from news_articles) news"
+          q noop_write "begin; update transactions_balance set updated=updated where id=(select max(id) from transactions_balance) returning id; rollback;"
