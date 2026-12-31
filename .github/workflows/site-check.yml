@@ -1,0 +1,48 @@
+name: site-check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        run: |
+          set +e
+          mkdir -p out
+          {
+            echo "ts=$(date -u +%FT%TZ)"
+            echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+            echo "DNS: $(getent ahostsv4 apretaste-db-tmp.postgres.database.azure.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+            t0=$(date +%s.%N)
+            timeout 8 bash -c "cat < /dev/null > /dev/tcp/20.62.105.107/5432"; rc=$?
+            t1=$(date +%s.%N)
+            echo "tcp 20.62.105.107:5432 rc=$rc dt=$(echo "$t1 - $t0" | bc)"
+            for h in 137.116.53.68 52.150.18.146; do timeout 8 bash -c "cat < /dev/null > /dev/tcp/$h/5432"; echo "tcp $h:5432 rc=$?"; done
+            out=$(PGCONNECT_TIMEOUT=8 PGPASSWORD='qd7Zm2xK9pL4vX8n' psql "host=apretaste-db-tmp.postgres.database.azure.com port=5432 user=apretaste dbname=apretaste sslmode=require" -Atc "select 'OK|'||current_user" 2>&1); echo "psql_wrong rc=$? out=$(echo "$out" | tr '\n' ' ' | cut -c1-200)"
+            out=$(PGCONNECT_TIMEOUT=8 PGPASSWORD='qd7Zm2xK9pL4vX8n' psql "host=apretaste-db-tmp.postgres.database.azure.com port=5432 user=apretaste dbname=apretaste sslmode=disable" -Atc "select 1" 2>&1); echo "psql_nossl rc=$? out=$(echo "$out" | tr '\n' ' ' | cut -c1-200)"
+          } | tee out/site.txt
+          echo "OK" > out/marker.txt
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-result
+          path: out/
+          retention-days: 7
+  fetch:
+    needs: probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: download
+        uses: actions/download-artifact@v4
+        with:
+          name: site-result
+          path: dl/
+      - name: show
+        run: |
+          echo "DL_FILES: $(ls dl | tr '\n' ' ')"
+          cat dl/site.txt
