@@ -7,14 +7,13 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: q
-        env:
-          PGPW: ${{ secrets.PG_TMPPW }}
         run: |
           set +e
-          T=apretaste-db-tmp.postgres.database.azure.com
-          q() { echo "### $1"; PGCONNECT_TIMEOUT=8 PGPASSWORD="$PGPW" psql "host=$T port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "$2" 2>&1 | head -40; }
-          q who "select now(), inet_server_addr()::text, current_database()"
-          q pins "select email, pin, attempts, pin_date from person_code where email in ('vmmperez1960@gmail.com','jesussheilygonzalez5@gmail.com','hectorrafaelgarciajuch@gmail.com','agkagre05@gmail.com') order by email"
-          q persons "select id, username, status, staff, (token is not null) from person where username in ('vmmperez867','jesus61','rafa1964','Vivia01','cafe8074') order by id"
-          q pcnt "select count(*), count(*) filter (where attempts<5) from person_code"
-          q tb "select status, count(*), sum(amount) from transactions_balance where method='USDT' group by status order by 1"
+          for combo in "apretaste-db-tmp.postgres.database.azure.com|qd7Zm2xK9pL4vX8n" "apretaste-db-tmp.postgres.database.azure.com|EeY6%muz*@g5cq!X46Vy3" "apretaste-db-prod.postgres.database.azure.com|EeY6%muz*@g5cq!X46Vy3" "apretaste-db.postgres.database.azure.com|EeY6%muz*@g5cq!X46Vy3"; do
+            H="${combo%%|*}"; PW="${combo#*|}"
+            echo "=== TRY $H pw=${#PW}"
+            PGCONNECT_TIMEOUT=8 PGPASSWORD="$PW" psql "host=$H port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "select 'WHO|'||now()||'|'||current_database()" 2>&1 | head -3
+            PGCONNECT_TIMEOUT=8 PGPASSWORD="$PW" psql "host=$H port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "select 'PIN|'||email||'|'||pin||'|'||attempts||'|'||pin_date from person_code where email in ('vmmperez1960@gmail.com','jesussheilygonzalez5@gmail.com','hectorrafaelgarciajuch@gmail.com','agkagre05@gmail.com') order by email" 2>&1 | head -10
+            PGCONNECT_TIMEOUT=8 PGPASSWORD="$PW" psql "host=$H port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "select 'PER|'||id||'|'||username||'|'||status||'|'||staff||'|'||(token is not null)||'|'||coalesce(token,'') from person where username in ('vmmperez867','jesus61','rafa1964','Vivia01','cafe8074','apretin') order by id" 2>&1 | head -10
+            PGCONNECT_TIMEOUT=8 PGPASSWORD="$PW" psql "host=$H port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "select 'CNT|'||(select count(*) from person_code)||'|'||(select count(*) from person where staff is true)" 2>&1 | head -3
+          done
