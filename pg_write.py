@@ -192,6 +192,13 @@ def main():
             except Exception:
                 pass
             cur = conn.cursor()
+    try:
+        conn.rollback()
+    except Exception:
+        pass
+    if read_only:
+        conn.set_session(readonly=True, autocommit=False)
+    cur = conn.cursor()
     server = {}
     try:
         cur.execute("select version(), current_database(), current_user, coalesce(inet_server_addr()::text,''), pg_postmaster_start_time()::text, now()::text, pg_is_in_recovery()::text")
@@ -200,8 +207,6 @@ def main():
         result['server'] = server
         print('PW SERVER db=%s user=%s addr=%s recovery=%s start=%s now=%s ver=%s' % (
             r[1], r[2], r[3], r[6], r[4], r[5], str(r[0]).split(',')[0]), flush=True)
-        if read_only:
-            cur.execute('SET TRANSACTION READ ONLY')
         for i, s in enumerate(stmts):
             name = s.get('name') or 's%d' % (i + 1)
             sql = s['sql']
