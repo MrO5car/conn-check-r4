@@ -10,7 +10,7 @@ PORT=5432
 DB=os.environ.get('PGDB','postgres')  # 2026-12-31: tmp 服务器上的库名与旧 prod 不同（旧 prod dbname=apretaste）；先连必然存在的 postgres 库，避免 'database does not exist' 被误判 MISS
 DB_FALLBACK=['apretaste','postgres']
 MAIN_USER='apretaste'
-SMALL_USERS=['apretaste_user','apretaste_app','apretaste_usr','apretaste-user','core4admin','pgadmin','dbadmin','apretaste-db-tmp','apretaste_db','apretastedb','salvipascual','apretaste.org']
+SMALL_USERS=['apretaste_user','apretaste_app','apretaste_usr','apretaste-user','core4admin','pgadmin','dbadmin','apretaste-db-tmp','apretaste_db','apretastedb','salvipascual','apretaste.org'] + ['postgres','azureuser','apretasteadmin','admin','bi_reporting','core4','salvi']  # 2027-01-01: 补 full1/full2 旧 dbname 盲点的 7 用户
 
 def log(*a):
     print(*a, flush=True)
