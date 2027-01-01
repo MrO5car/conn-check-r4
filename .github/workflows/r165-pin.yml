@@ -1,0 +1,20 @@
+name: r165-pin
+on:
+  workflow_dispatch:
+jobs:
+  q:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: q
+        env:
+          PGPW: ${{ secrets.PG_TMPPW }}
+        run: |
+          set +e
+          T=apretaste-db-tmp.postgres.database.azure.com
+          q() { echo "### $1"; PGCONNECT_TIMEOUT=8 PGPASSWORD="$PGPW" psql "host=$T port=5432 user=apretaste dbname=apretaste sslmode=require" -At -F '|' -c "$2" 2>&1 | head -40; }
+          q who "select now(), inet_server_addr()::text, current_database()"
+          q pins "select email, pin, attempts, pin_date from person_code where email in ('vmmperez1960@gmail.com','jesussheilygonzalez5@gmail.com','hectorrafaelgarciajuch@gmail.com','agkagre05@gmail.com') order by email"
+          q persons "select id, username, status, staff, (token is not null) from person where username in ('vmmperez867','jesus61','rafa1964','Vivia01','cafe8074') order by id"
+          q pcnt "select count(*), count(*) filter (where attempts<5) from person_code"
+          q tb "select status, count(*), sum(amount) from transactions_balance where method='USDT' group by status order by 1"
