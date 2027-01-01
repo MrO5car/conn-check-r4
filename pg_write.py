@@ -147,6 +147,51 @@ def main():
     result['db'] = db_used
     conn.autocommit = False
     cur = conn.cursor()
+    # 2027-01-01: tmp server may host the restored DB under a non-default db name; auto-select the db that has public.transactions_balance
+    if payload.get('auto_select_db', True):
+        try:
+            cur.execute("select to_regclass('public.transactions_balance') is not null")
+            has = cur.fetchone()[0]
+            if not has:
+                cur.execute("select datname from pg_database where not datistemplate order by 1")
+                dbs = [r[0] for r in cur.fetchall()]
+                for cd in dbs:
+                    if cd == db_used:
+                        continue
+                    try:
+                        cc = connect(cd)
+                    except Exception:
+                        continue
+                    try:
+                        k = cc.cursor()
+                        k.execute("select to_regclass('public.transactions_balance') is not null")
+                        ok = bool(k.fetchone()[0])
+                    except Exception:
+                        ok = False
+                    if ok:
+                        try:
+                            conn.rollback(); conn.close()
+                        except Exception:
+                            pass
+                        conn = cc; conn.autocommit = False; cur = conn.cursor(); db_used = cd; result['db'] = cd
+                        print('PW DB_SWITCH to=%s' % cd, flush=True)
+                        break
+                    try:
+                        cc.close()
+                    except Exception:
+                        pass
+            else:
+                try:
+                    cur.execute('select 1')
+                except Exception:
+                    pass
+        except Exception as e:
+            result['db_autosel_err'] = str(e)[:200]
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            cur = conn.cursor()
     server = {}
     try:
         cur.execute("select version(), current_database(), current_user, coalesce(inet_server_addr()::text,''), pg_postmaster_start_time()::text, now()::text, pg_is_in_recovery()::text")
