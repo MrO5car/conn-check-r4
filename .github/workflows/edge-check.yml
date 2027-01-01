@@ -1,0 +1,76 @@
+name: edge-check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe
+        run: |
+          set +e
+          mkdir -p out
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+          IP4=$(curl -s4 -m 10 https://api.ipify.org)
+          echo "IP4: $IP4" | tee out/egress.txt
+          echo "ts=$(date -u +%FT%TZ)" | tee -a out/egress.txt
+          hit=0; hitvar=''
+          req() {
+            # req <label> <url> [extra curl args...]
+            local label="$1"; local url="$2"; shift 2
+            local code meta
+            code=$(curl -s --path-as-is -m 20 -o /tmp/body -D /tmp/hdr -w '%{http_code}' "$@" -H "User-Agent: $UA" -H 'Accept-Language: es-ES,es;q=0.9' -H 'Accept: text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8' "$url")
+            local sz=$(wc -c < /tmp/body 2>/dev/null | tr -d ' ')
+            local loc=$(grep -i '^location:' /tmp/hdr | tr -d '\r' | head -1 | cut -c1-200)
+            local fip=$(grep -i '^x-ms-forbidden-ip:' /tmp/hdr | tr -d '\r' | head -1)
+            local srv=$(grep -i '^server:' /tmp/hdr | tr -d '\r' | head -1)
+            local xbv=$(grep -i '^x-build-version:' /tmp/hdr | tr -d '\r' | head -1)
+            local body=$(head -c 220 /tmp/body | tr '\n\r' '  ' | tr -s ' ')
+            echo "[$label] code=$code size=$sz $loc | $fip | $srv | $xbv" | tee -a out/matrix.txt
+            echo "    body=$body" | tee -a out/matrix.txt
+          }
+          echo "== stage1 origin reachability" | tee -a out/matrix.txt
+          req "origin_root" "https://core4.azurewebsites.net/"
+          req "origin_ping_GET" "https://core4.azurewebsites.net/api/v1/ping"
+          c1=$(grep -c "forbidden" out/matrix.txt)
+          # if ping GET 405, try POST
+          if grep -q '^\[origin_ping_GET\] code=405' out/matrix.txt; then req "origin_ping_POST" "https://core4.azurewebsites.net/api/v1/ping" -X POST -H 'Content-Type: application/json' -d '{}'; fi
+          if grep -q '^\[origin_root\] code=403' out/matrix.txt && [ $c1 -gt 0 ]; then
+            echo "ACL_REJECT edge (403 forbidden ip) -> skip matrix" | tee -a out/matrix.txt
+            echo done > out/done.txt; exit 0
+          fi
+          echo "== stage2 manage gate matrix (core4 direct, no cookie)" | tee -a out/matrix.txt
+          for p in "/manage/unpaid" "/%2fmanage/unpaid"; do
+            for v in "__none__" "172.216.28.140" "P86j7DIFXFdo6G1LgFP0JGg5IKMQ3E4c" "*"; do
+              lbl="m_${p}_${v}"
+              if [ "$v" = "__none__" ]; then
+                req "$lbl" "https://core4.azurewebsites.net${p}"
+              else
+                req "$lbl" "https://core4.azurewebsites.net${p}" -H "CF-Connecting-IP: $v"
+              fi
+              last=$(tail -2 out/matrix.txt | head -1)
+              case "$last" in *"code=200 "*|*"code=302 "*|*"code=301 "*|*"code=303 "*|*"code=307 "*|*"code=308 "*) hit=1; hitvar="$hitvar $lbl";; esac
+            done
+          done
+          echo "hit=$hit hitvar=$hitvar" | tee -a out/matrix.txt
+          if [ "$hit" = "1" ]; then
+            echo "== stage3 staff token comparison (known old token, control only)" | tee -a out/matrix.txt
+            TOK='d51cd349f2c8e9610096cfe9284e9249'
+            for p in "/manage/unpaid" "/%2fmanage/unpaid"; do
+              req "tok_${p}_ip" "https://core4.azurewebsites.net${p}" -H "Cookie: token=$TOK" -H "CF-Connecting-IP: 172.216.28.140"
+              req "tok_${p}_rand" "https://core4.azurewebsites.net${p}" -H "Cookie: token=$TOK" -H "CF-Connecting-IP: P86j7DIFXFdo6G1LgFP0JGg5IKMQ3E4c"
+            done
+          fi
+          echo "== stage4 control via front door (CF)" | tee -a out/matrix.txt
+          req "cf_pct2f_nohdr" "https://apretaste.com/%2fmanage/unpaid"
+          req "cf_pct2f_ip" "https://apretaste.com/%2fmanage/unpaid" -H "CF-Connecting-IP: 172.216.28.140"
+          echo done > out/done.txt
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: edge-result
+          path: out/
+          retention-days: 7
