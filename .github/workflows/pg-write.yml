@@ -1,0 +1,48 @@
+name: pg-write
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: run or check
+        required: false
+        default: run
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: prep
+        env:
+          PGW: ${{ secrets.PGW_PAYLOAD }}
+        run: |
+          set -e
+          mkdir -p out
+          python3 -m py_compile pg_write.py
+          printf '%s' "$PGW" | base64 -d | gunzip > payload.json
+          echo "payload_bytes=$(wc -c < payload.json)"
+          echo "IP4: $(curl -s4 -m 10 https://api.ipify.org)"
+      - name: write
+        env:
+          PGPW: ${{ secrets.PG_TMPPW }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set +e
+          if [ "$MODE" = "check" ]; then
+            python3 pg_write.py --check payload.json out
+          else
+            python3 -c "import psycopg2" 2>/dev/null || pip install --quiet psycopg2-binary
+            python3 pg_write.py payload.json out
+          fi
+          rc=$?
+          echo "write_rc=$rc"
+          echo "done" > out/marker.txt
+      - name: upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: write-result
+          path: out/
+          retention-days: 7
